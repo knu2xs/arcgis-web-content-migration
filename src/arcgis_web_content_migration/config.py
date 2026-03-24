@@ -4,34 +4,47 @@ Configuration loader for the project.
 Reads settings from YAML configuration files in the ``config/`` directory using
 a singleton pattern so the files are parsed once and reused across modules.
 
-The YAML config supports *environment-specific* sections defined under the
-``environments`` key in ``config.yml``.  A special ``default`` sub-section
-provides fallback values for any key that is not overridden in a named
-environment.  The merge order is:
+This project defines two environments — ``source`` (the GIS being migrated
+*from*) and ``target`` (the GIS being migrated *to*).  The YAML config supports
+environment-specific sections under the ``environments`` key in ``config.yml``.
+A special ``default`` sub-section provides shared fallback values inherited by
+both environments.  Sensitive credentials live in ``secrets.yml`` under the
+same ``environments.source`` / ``environments.target`` structure and are
+automatically deep-merged on top of the config when :func:`load_config` is
+called.
+
+The full merge order is:
 
 1. Top-level keys in ``config.yml``
 2. ``environments.default`` (if present) — overrides top-level defaults
-3. ``environments.<active-env>`` — overrides both of the above
+3. ``environments.<active-env>`` from ``config.yml`` — overrides both above
+4. ``environments.<active-env>`` from ``secrets.yml`` — augments with
+   sensitive credentials (username, password)
 
-Add, rename, or remove environments by editing that YAML block — no Python
-changes required.  Change the :pydata:`ENVIRONMENT` constant below — or set
-the ``PROJECT_ENV`` environment variable — to select the active environment.
+Add or adjust settings by editing the YAML blocks — no Python changes
+required.  Change the :pydata:`ENVIRONMENT` constant below — or set the
+``PROJECT_ENV`` environment variable — to switch between ``source`` and
+``target``.
 
 Usage::
 
-    from arcgis_web_content_migration.config import config, secrets, ENVIRONMENT
+    from arcgis_web_content_migration.config import config, secrets, load_config
 
-    # dot-notation access
+    # dot-notation access — secrets are merged in automatically
     log_level = config.logging.level
+    gis_url = config.web_gis.url
+    username = config.web_gis.username  # from secrets.yml
 
     # dict-style access
     input_path = config["data"]["input"]
 
-    # secrets (loaded from config/secrets.yml)
-    gis_url = secrets.esri.gis_url
+    # load a specific environment explicitly when both are needed at once
+    source_cfg = load_config(environment="source")
+    target_cfg = load_config(environment="target")
 
-    # check current environment
-    print(f"Running in {ENVIRONMENT} mode")
+    # raw secrets access — all environments available simultaneously
+    source_pass = secrets.environments.source.web_gis.password
+    target_pass = secrets.environments.target.web_gis.password
 """
 from __future__ import annotations
 
@@ -54,9 +67,9 @@ _SECRETS_FILE: str = "secrets.yml"
 
 # ---------------------------------------------------------------------------
 # Active environment — change this value or set the PROJECT_ENV env var
-# to switch between environments defined in config.yml
+# to switch between "source" and "target" (defined in config.yml)
 # ---------------------------------------------------------------------------
-ENVIRONMENT: str = os.environ.get("PROJECT_ENV", "dev")
+ENVIRONMENT: str = os.environ.get("PROJECT_ENV", "source")
 
 
 # ---------------------------------------------------------------------------
@@ -155,7 +168,7 @@ def get_available_environments(
     -------
     list[str]
         Sorted list of environment keys found under the ``environments``
-        section, excluding ``default`` (e.g. ``["dev", "prod", "test"]``).
+        section, excluding ``default`` (e.g. ``["source", "target"]").
     """
     path = Path(config_path) if config_path else CONFIG_DIR / _CONFIG_FILE
     raw = _load_yaml(path)
@@ -166,39 +179,58 @@ def get_available_environments(
 
 def load_config(
     config_path: Path | str | None = None,
+    secrets_path: Path | str | None = None,
     environment: str | None = None,
+    include_secrets: bool = True,
 ) -> ConfigNode:
     """Load the main project configuration for a given environment.
 
-    Configuration is built up in three layers:
+    Configuration is built up in four layers:
 
     1. **Top-level keys** (e.g. ``project``) — always included.
     2. **``environments.default``** — deep-merged on top of the top-level
        keys, providing shared fallback values for all environments.
-    3. **``environments.<env>``** — deep-merged last, overriding both of the
-       above with environment-specific values.
+    3. **``environments.<env>``** from ``config.yml`` — deep-merged last,
+       overriding both of the above with environment-specific values.
+    4. **``environments.<env>``** from ``secrets.yml`` — deep-merged on top,
+       augmenting the config with sensitive credentials (username, password).
+       Skipped when *include_secrets* is ``False`` or ``secrets.yml`` is
+       absent (a warning is emitted in the latter case).
 
     Any key present in ``default`` but absent from the active environment
     section is inherited from ``default``.  Keys present in the active
     environment always win.
 
-    Available environments are introspected from the ``environments`` key in
-    ``config.yml`` (excluding the reserved ``default`` key) — add or remove
-    named sections there to define your own.
+    The two selectable environments are ``"source"`` (the GIS being migrated
+    *from*) and ``"target"`` (the GIS being migrated *to*).  Both are defined
+    under the ``environments`` key in ``config.yml``.
 
     Parameters
     ----------
     config_path : Path or str, optional
-        Explicit path to a YAML file.  Defaults to ``config/config.yml``
+        Explicit path to ``config.yml``.  Defaults to ``config/config.yml``
         relative to the project root.
+    secrets_path : Path or str, optional
+        Explicit path to ``secrets.yml``.  Defaults to ``config/secrets.yml``
+        relative to the project root.  Only used when *include_secrets* is
+        ``True``.
     environment : str, optional
-        One of the keys under ``environments`` in ``config.yml``.
+        One of the keys under ``environments`` in ``config.yml``
+        (``"source"`` or ``"target"``).
         Defaults to the module-level :pydata:`ENVIRONMENT` constant.
+    include_secrets : bool, optional
+        When ``True`` (default), the matching ``environments.<env>`` section
+        from ``secrets.yml`` is deep-merged on top of the config, making
+        credentials accessible via the returned :class:`ConfigNode` alongside
+        all other settings.  Set to ``False`` to load config only, without
+        touching ``secrets.yml``.
 
     Returns
     -------
     ConfigNode
-        A recursively accessible configuration object.
+        A recursively accessible configuration object.  When *include_secrets*
+        is ``True`` and ``secrets.yml`` exists, credentials such as
+        ``config.web_gis.username`` are available directly.
 
     Raises
     ------
@@ -228,6 +260,25 @@ def load_config(
     # three-way merge: top-level → default → env-specific
     merged = _deep_merge(raw, default_settings)
     merged = _deep_merge(merged, env_settings)
+
+    # augment with matching secrets for this environment
+    if include_secrets:
+        try:
+            sec_path = Path(secrets_path) if secrets_path else CONFIG_DIR / _SECRETS_FILE
+            sec_raw = _load_yaml(sec_path)
+            sec_env = sec_raw.get("environments", {}).get(env, {})
+            if sec_env:
+                merged = _deep_merge(merged, sec_env)
+        except FileNotFoundError:
+            import warnings
+
+            warnings.warn(
+                "config/secrets.yml not found; sensitive credentials will be absent "
+                "from the merged config. Copy config/secrets_template.yml to "
+                "config/secrets.yml and fill in your values.",
+                stacklevel=2,
+            )
+
     return ConfigNode(merged)
 
 

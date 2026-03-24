@@ -21,59 +21,70 @@ config/
 The configuration file has two parts:
 
 1. **Shared settings** — always loaded regardless of environment (e.g. `project`).
-2. **Environment-specific sections** — under the `environments` key. Add, rename,
-   or remove environments by editing this block — no Python changes required.
+2. **Environment-specific sections** — under the `environments` key. This project
+   uses two fixed environments: `source` (the GIS being migrated *from*) and
+   `target` (the GIS being migrated *to*). A special `default` subsection
+   provides fallback values inherited by both.
 
 ```yaml
 project:
-  name: "my-project"
-  title: "My Project"
-  description: "A short description."
+  name: "arcgis-web-content-migration"
+  title: "ArcGIS Web Content Migration"
 
 environments:
 
-  dev:
+  default:
     logging:
       level: DEBUG
-    data:
-      input: "data/raw/input_data.csv"
-      output: "data/processed/processed.gdb/output_data"
 
-  test:
-    logging:
-      level: INFO
-    data:
-      input: "data/raw/input_data.csv"
-      output: "data/processed/processed.gdb/output_data"
+  source:
+    # inherits all defaults; override only what differs
+    web_gis:
+      url: "https://your-source-org.arcgis.com"
+      profile: "source_profile"
 
-  prod:
-    logging:
-      level: WARNING
-    data:
-      input: "data/raw/input_data.csv"
-      output: "data/processed/processed.gdb/output_data"
+  target:
+    web_gis:
+      url: "https://your-target-org.arcgis.com"
+      profile: "target_profile"
 ```
 
 When the configuration is loaded, the active environment's section is **deep-merged**
 onto the shared settings, so you only need to specify what differs per environment.
 
-!!! tip "Custom environments"
-    The available environments are **introspected** from the keys under
-    `environments` in `config.yml`. To add a `staging` environment, simply add
-    a `staging:` block — the config loader will recognise it automatically.
+!!! tip "Adding shared settings"
+    Place settings that should apply to **both** `source` and `target` under
+    `environments.default` in `config.yml`. Only add a key directly under
+    `source` or `target` when it must differ between the two.
 
 ## Secrets — `secrets.yml`
 
-Credentials and API keys live in a separate file that is **never committed** to
-version control.
+Sensitive credentials (username and password) live in a separate file that is
+**never committed** to version control. Non-sensitive settings such as `url`
+and `profile` belong in `config.yml`, not here.
 
 1. Copy `secrets_template.yml` to `secrets.yml`.
 2. Fill in your actual values.
 
 ```yaml
-esri:
-  gis_url: "https://arcgis.com"
-  gis_profile: "my_profile"
+environments:
+  source:
+    web_gis:
+      username: "your_source_username"
+      password: "your_source_password"
+  target:
+    web_gis:
+      username: "your_target_username"
+      password: "your_target_password"
+```
+
+When `load_config()` runs it automatically deep-merges the matching
+`environments.<env>` block from `secrets.yml` on top of the config, so
+credentials are accessible alongside all other settings:
+
+```python
+config.web_gis.url       # from config.yml
+config.web_gis.username  # from secrets.yml — merged in automatically
 ```
 
 !!! warning
@@ -81,7 +92,7 @@ esri:
 
 ## Switching Environments
 
-The active environment defaults to **`dev`**. There are two ways to switch:
+The active environment defaults to **`source`**. There are two ways to switch:
 
 ### Option 1 — Environment Variable
 
@@ -90,14 +101,14 @@ Set the `PROJECT_ENV` variable before running any script or notebook:
 === "PowerShell"
 
     ```powershell
-    $env:PROJECT_ENV = "prod"
+    $env:PROJECT_ENV = "target"
     python -m scripts.make_data
     ```
 
 === "Bash / macOS"
 
     ```bash
-    export PROJECT_ENV=prod
+    export PROJECT_ENV=target
     python -m scripts.make_data
     ```
 
@@ -106,7 +117,7 @@ Set the `PROJECT_ENV` variable before running any script or notebook:
 Open `src/arcgis_web_content_migration/config.py` and change the default value:
 
 ```python
-ENVIRONMENT: str = os.environ.get("PROJECT_ENV", "dev")  # change "dev" → "test" or "prod"
+ENVIRONMENT: str = os.environ.get("PROJECT_ENV", "source")  # change "source" → "target"
 ```
 
 ## Using Configuration in Python
@@ -114,26 +125,23 @@ ENVIRONMENT: str = os.environ.get("PROJECT_ENV", "dev")  # change "dev" → "tes
 ### In Scripts
 
 ```python
-from arcgis_web_content_migration.config import config, secrets, ENVIRONMENT
+from arcgis_web_content_migration.config import config, secrets, load_config
 
-# dot-notation access
+# dot-notation access — secrets are merged in automatically
 log_level = config.logging.level
-input_path = config.data.input
+gis_url = config.web_gis.url
+username = config.web_gis.username  # from secrets.yml
 
 # dict-style access
 output_path = config["data"]["output"]
 
-# secrets
-gis_url = secrets.esri.gis_url
+# load both environments simultaneously when needed
+source_cfg = load_config(environment="source")
+target_cfg = load_config(environment="target")
 
-# check current environment
-print(f"Running in {ENVIRONMENT} mode")
-```
-
-Legacy-style imports also work for backward compatibility:
-
-```python
-from arcgis_web_content_migration.config import LOG_LEVEL, INPUT_DATA, OUTPUT_DATA
+# raw secrets access — all environments available at once
+source_pass = secrets.environments.source.web_gis.password
+target_pass = secrets.environments.target.web_gis.password
 ```
 
 ### In Notebooks
@@ -146,9 +154,9 @@ config_path = Path.cwd().parent / "config" / "config.yml"
 with open(config_path, encoding="utf-8") as f:
     cfg = yaml.safe_load(f)
 
-# access the dev environment settings
-env = cfg["environments"]["dev"]
-print(env["logging"]["level"])
+# access the source environment settings
+env = cfg["environments"]["source"]
+print(env["web_gis"]["url"])
 ```
 
 Or import the config module directly:

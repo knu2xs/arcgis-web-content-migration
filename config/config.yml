@@ -9,7 +9,7 @@
 #
 # Environment-specific settings live under the environments key.  Set the
 # ENVIRONMENT constant in src/arcgis_web_content_migration/config.py
-# (or the PROJECT_ENV environment variable) to switch between dev / test / prod.
+# (or the PROJECT_ENV environment variable) to switch between source / target.
 # =============================================================================
 
 project:
@@ -21,8 +21,8 @@ project:
 # Environment-specific settings
 # ---------------------------------------------------------------------------
 # The special "default" section provides fallback values for any key that is
-# not explicitly defined in a named environment (dev / test / prod).
-# Merge order: top-level keys → default → <active environment>.
+# not explicitly defined in a named environment (source / target).
+# Merge order: top-level keys → default → <active environment> → <active environment secrets>.
 # Only add a key to a named environment when it must differ from the default.
 # ---------------------------------------------------------------------------
 environments:
@@ -30,19 +30,14 @@ environments:
   default:
     logging:
       level: DEBUG
-    data:
-      input: "data/raw/input_data.csv"
-      output: "data/processed/processed.gdb/output_data"
 
-  dev:
+  source:
     # inherits all defaults; override only what differs
-    logging:
-      level: DEBUG
+    web_gis:
+      url: "https://www.arcgis.com"
+      profile: "source_profile"
 
-  test:
-    logging:
-      level: INFO
-
-  prod:
-    logging:
-      level: WARNING
+  target:
+    web_gis:
+      url: "https://www.arcgis.com"
+      profile: "target_profile"
