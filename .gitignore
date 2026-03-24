@@ -51,7 +51,7 @@ htmlcov/
 # Django stuff:
 **/*.log
 
-# Sphinx documentation
+# documentation built
 docsrc/_build/
 docsrc/build/
 
@@ -98,3 +98,6 @@ docs/
 
 # exclude cookiecutter post_gen log file
 post_gen_project.log
+
+# reference files
+references/ContentMigration
