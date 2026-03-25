@@ -30,6 +30,8 @@ environments:
   default:
     logging:
       level: DEBUG
+    output:
+      item_inventory_path: "data/processed/item_inventory.yml"
 
   source:
     # inherits all defaults; override only what differs

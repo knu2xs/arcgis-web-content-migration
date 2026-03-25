@@ -81,6 +81,9 @@ target/
 # exclude data from source control by default
 data/
 models/
+# but allow Python source package models/ (data model classes, not ML artifacts)
+!src/**/models/
+!src/**/models/**
 
 # Mac OS-specific storage files
 **/*.DS_Store

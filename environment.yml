@@ -7,6 +7,7 @@ channels:
 dependencies:
   - pip
   - pip:
+    - PyYAML>=5.4
     - bump2version
     - mkdocs
     - mkdocs-glightbox
